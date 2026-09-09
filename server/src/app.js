@@ -2,16 +2,15 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
-import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
-import routes from './routes/index.js';
+import goldRoutes from './routes/goldRoutes.js';
 import { errorHandler, notFound } from './middleware/errorHandler.js';
 
 const app = express();
 
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: Number(process.env.RATE_LIMIT_MAX || 300),
+  max: 500,
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -26,11 +25,11 @@ app.use(
   })
 );
 app.use(express.json({ limit: '1mb' }));
-app.use(cookieParser());
 app.use(limiter);
-app.use('/api', routes);
 
-app.get('/health', (_req, res) => res.json({ ok: true }));
+app.use('/api/gold', goldRoutes);
+
+app.get('/health', (_req, res) => res.json({ ok: true, service: 'XAUUSD Gold API' }));
 
 app.use(notFound);
 app.use(errorHandler);

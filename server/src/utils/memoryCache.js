@@ -1,16 +1,16 @@
-/** Simple in-memory TTL cache for hot paths (search, dashboard). */
-const store = new Map();
+// Simple in-memory cache
+const cache = new Map();
 
 export function getCache(key) {
-  const row = store.get(key);
-  if (!row) return null;
-  if (Date.now() > row.exp) {
-    store.delete(key);
+  const entry = cache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    cache.delete(key);
     return null;
   }
-  return row.val;
+  return entry.value;
 }
 
-export function setCache(key, val, ttlMs) {
-  store.set(key, { val, exp: Date.now() + ttlMs });
+export function setCache(key, value, ttlMs) {
+  cache.set(key, { value, expiresAt: Date.now() + ttlMs });
 }
