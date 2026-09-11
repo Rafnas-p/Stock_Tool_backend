@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "echo Server build complete",
     "dev": "nodemon src/index.js",
     "start": "node src/index.js"
   },
