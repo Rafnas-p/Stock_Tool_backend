@@ -1,7 +1,7 @@
 /**
  * NewsPanel — Gold news with sentiment, entry signals, and readable layout
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 
 function timeAgo(iso) {
   const s = Math.floor((Date.now() - new Date(iso)) / 1000);
@@ -23,27 +23,50 @@ export default function NewsPanel() {
   const [loading, setLoading]   = useState(true);
   const [spinning, setSpinning] = useState(false);
   const [error, setError]       = useState(null);
+  const isMounted               = useRef(true);
+  const lastFetchTime           = useRef(0);
 
   const fetchNews = useCallback(async (spin = false) => {
+    if (spin && (spinning || loading)) return;
     if (spin) setSpinning(true);
     setError(null);
     try {
       const r = await fetch('/api/gold/news');
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const { articles: a } = await r.json();
+      if (!isMounted.current) return;
       setArticles(a || []);
+      lastFetchTime.current = Date.now();
     } catch (e) {
-      setError(e.message);
+      if (isMounted.current) setError(e.message);
     } finally {
-      setLoading(false);
-      setSpinning(false);
+      if (isMounted.current) {
+        setLoading(false);
+        setSpinning(false);
+      }
     }
-  }, []);
+  }, [spinning, loading]);
 
   useEffect(() => {
+    isMounted.current = true;
     fetchNews();
-    const id = setInterval(() => fetchNews(), 5 * 60_000);
-    return () => clearInterval(id);
+
+    const id = setInterval(() => {
+      if (!document.hidden) fetchNews();
+    }, 5 * 60_000);
+
+    const onVisible = () => {
+      if (!document.hidden && Date.now() - lastFetchTime.current > 5 * 60_000) {
+        fetchNews();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      isMounted.current = false;
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [fetchNews]);
 
   // Aggregate bias from recent articles
@@ -74,6 +97,7 @@ export default function NewsPanel() {
         <button
           className={`news-refresh${spinning ? ' spin' : ''}`}
           onClick={() => fetchNews(true)}
+          disabled={spinning || loading}
           title="Refresh"
         >
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">

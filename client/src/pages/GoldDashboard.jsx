@@ -3,7 +3,6 @@
  */
 import PriceHeader from '../components/PriceHeader.jsx';
 import GoldChart from '../components/GoldChart.jsx';
-import RiskPanel from '../components/RiskPanel.jsx';
 import NewsPanel from '../components/NewsPanel.jsx';
 
 export default function GoldDashboard() {
@@ -35,14 +34,17 @@ export default function GoldDashboard() {
 
         {/* Sidebar */}
         <aside className="sidebar">
-          <div className="sidebar-risk-wrap">
-            <RiskPanel />
-          </div>
-          <div className="sidebar-news-wrap">
+          <div className="sidebar-news-wrap" style={{ flex: 1, height: '100%', overflow: 'auto' }}>
             <NewsPanel />
           </div>
         </aside>
       </div>
+
+      {/* ── Compliance / Educational Disclaimer ── */}
+      <footer style={{ padding: '4px 16px', background: '#070a10', borderTop: '1px solid rgba(255,255,255,0.06)', fontSize: '10px', color: 'var(--txt-muted)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+        <span>⚠️ Informational: Market structure, order blocks, and cues are for educational purposes and do not constitute financial or trading advice.</span>
+        <span>XAUUSD PRO v2.0</span>
+      </footer>
     </div>
   );
 }

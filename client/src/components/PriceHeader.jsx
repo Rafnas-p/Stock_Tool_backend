@@ -7,15 +7,23 @@ export default function PriceHeader() {
   const [q, setQ] = useState(null);
   const prev = useRef(null);
   const [flash, setFlash] = useState('');
+  const flashTimer = useRef(null);
+  const isMounted = useRef(true);
 
   async function fetchPrice() {
+    if (document.hidden) return;
     try {
       const res = await fetch('/api/gold/price');
-      if (!res.ok) return;
+      if (!res.ok || !isMounted.current) return;
       const data = await res.json();
+      if (!isMounted.current) return;
+
       if (prev.current && data.price !== prev.current) {
+        if (flashTimer.current) clearTimeout(flashTimer.current);
         setFlash(data.price > prev.current ? 'up' : 'dn');
-        setTimeout(() => setFlash(''), 500);
+        flashTimer.current = setTimeout(() => {
+          if (isMounted.current) setFlash('');
+        }, 500);
       }
       prev.current = data.price;
       setQ(data);
@@ -23,9 +31,22 @@ export default function PriceHeader() {
   }
 
   useEffect(() => {
+    isMounted.current = true;
     fetchPrice();
+
     const id = setInterval(fetchPrice, 15000);
-    return () => clearInterval(id);
+
+    const onVisible = () => {
+      if (!document.hidden) fetchPrice();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      isMounted.current = false;
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+      if (flashTimer.current) clearTimeout(flashTimer.current);
+    };
   }, []);
 
   if (!q) return (

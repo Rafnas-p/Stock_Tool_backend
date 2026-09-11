@@ -64,6 +64,16 @@ const LEVEL_DEFS = {
     color: '#60A5FA',
     desc: 'The 61.8% Fibonacci retracement — the "golden ratio." This is the deepest pullback that typically holds before the trend continues. Combine with an order block or swing low for maximum confluence entry.',
   },
+  sweep_bsl: {
+    label: '🔥 SELL Entry (Buy-Side Liquidity Sweep)',
+    color: '#F87171',
+    desc: 'Price wicked above a previous Swing High (triggering buy stops) but closed below it. Look for strong downward momentum (CHoCH) and short pullbacks to order blocks.',
+  },
+  sweep_ssl: {
+    label: '🔥 BUY Entry (Sell-Side Liquidity Sweep)',
+    color: '#4ADE80',
+    desc: 'Price wicked below a previous Swing Low (triggering sell stops) but closed above it. Look for strong upward momentum (CHoCH) and long pullbacks to order blocks.',
+  },
 };
 
 // ─── Analysis Functions ───────────────────────────────────────────────────
@@ -132,6 +142,60 @@ function findCHoCHMarkers(candles, highs, lows) {
   return markers.slice(-8);
 }
 
+function findSweeps(candles, highs, lows) {
+  const events = [];
+  for (let i = 10; i < candles.length; i++) {
+    const c = candles[i];
+    
+    // Check for BSL Sweep (Short Setup) -> SELL Signal
+    const recentHighs = highs.filter(h => h.time < c.time && c.time - h.time < 86400 * 5);
+    if (recentHighs.length) {
+      const targetH = recentHighs[recentHighs.length - 1];
+      if (c.high > targetH.price && c.close < targetH.price && c.open < targetH.price) {
+        if (c.high - targetH.price > 0.5) {
+          const signal = { time: c.time, position: 'aboveBar', shape: 'arrowDown', color: '#F87171', text: 'SELL ▼', size: 2 };
+          let target = null;
+          // Find Exit Target (nearest previous low and classify as HL or LL)
+          const pastLows = lows.filter(l => l.time < c.time);
+          if (pastLows.length >= 2) {
+            const lastL = pastLows[pastLows.length - 1];
+            const type = lastL.price > pastLows[pastLows.length - 2].price ? 'HL' : 'LL';
+            target = { time: lastL.time, position: 'belowBar', shape: 'circle', color: '#EAB308', text: `🎯 Exit (${type})`, size: 1 };
+          }
+          events.push({ signal, target });
+        }
+      }
+    }
+    
+    // Check for SSL Sweep (Long Setup) -> BUY Signal
+    const recentLows = lows.filter(l => l.time < c.time && c.time - l.time < 86400 * 5);
+    if (recentLows.length) {
+      const targetL = recentLows[recentLows.length - 1];
+      if (c.low < targetL.price && c.close > targetL.price && c.open > targetL.price) {
+        if (targetL.price - c.low > 0.5) {
+          const signal = { time: c.time, position: 'belowBar', shape: 'arrowUp', color: '#4ADE80', text: 'BUY ▲', size: 2 };
+          let target = null;
+          // Find Exit Target (nearest previous high and classify as HH or LH)
+          const pastHighs = highs.filter(h => h.time < c.time);
+          if (pastHighs.length >= 2) {
+            const lastH = pastHighs[pastHighs.length - 1];
+            const type = lastH.price > pastHighs[pastHighs.length - 2].price ? 'HH' : 'LH';
+            target = { time: lastH.time, position: 'aboveBar', shape: 'circle', color: '#EAB308', text: `🎯 Exit (${type})`, size: 1 };
+          }
+          events.push({ signal, target });
+        }
+      }
+    }
+  }
+  
+  const finalMarkers = [];
+  events.slice(-6).forEach(e => {
+    finalMarkers.push(e.signal);
+    if (e.target) finalMarkers.push(e.target);
+  });
+  return finalMarkers;
+}
+
 function findOrderBlocks(candles) {
   const demand = [], supply = [];
   for (let i = 5; i < candles.length - 3; i++) {
@@ -164,18 +228,20 @@ function findPullback(candles, highs, lows) {
 
 // ─── Main Component ───────────────────────────────────────────────────────
 export default function GoldChart() {
-  const chartRef     = useRef(null);  // DOM div
-  const chartObj     = useRef(null);  // LW chart instance
-  const seriesRef    = useRef(null);  // candlestick series
-  const overlayRefs  = useRef([]);    // overlay line series (cleaned up each draw)
-  const priceLineRef = useRef([]);    // createPriceLine() refs (cleaned up each draw)
-  const priceLvlsRef = useRef([]);    // { price, label, desc, color } for tooltip
-  const tooltipRef   = useRef(null);  // tooltip DOM div
+  const chartRef            = useRef(null);  // DOM div
+  const chartObj            = useRef(null);  // LW chart instance
+  const seriesRef           = useRef(null);  // candlestick series
+  const overlayRefs         = useRef([]);    // overlay line series (cleaned up each draw)
+  const priceLineRef        = useRef([]);    // createPriceLine() refs (cleaned up each draw)
+  const priceLvlsRef        = useRef([]);    // { price, label, desc, color } for tooltip
+  const tooltipRef          = useRef(null);  // tooltip DOM div
+  const ohlcRef             = useRef(null);  // direct DOM container for OHLC to avoid React re-renders
+  const isMounted           = useRef(true);
+  const isInitialOrTfChange = useRef(true);
 
   const [tf, setTf]           = useState('H1');
   const [loading, setLoading] = useState(true);
   const [error, setError]     = useState(null);
-  const [ohlc, setOhlc]       = useState(null);
 
   // ── Cleanup helpers ──────────────────────────────────────────────────────
   function clearOverlays() {
@@ -239,7 +305,24 @@ export default function GoldChart() {
     // 4. BOS + CHoCH MARKERS
     const bosMarkers   = findStructureMarkers(candles, highs, lows);
     const chochMarkers = findCHoCHMarkers(candles, highs, lows);
-    const allMarkers   = [...bosMarkers, ...chochMarkers].sort((a, b) => a.time - b.time);
+    const sweepMarkers = findSweeps(candles, highs, lows);
+    
+    // Lightweight charts requires strictly sorted markers by time.
+    // If there are multiple markers at the exact same time, we deduplicate them.
+    // Entry signals and Exit targets take visual priority over basic structure markers.
+    let allMarkersRaw = [...bosMarkers, ...chochMarkers, ...sweepMarkers].sort((a, b) => a.time - b.time);
+    
+    const timeMap = new Map();
+    allMarkersRaw.forEach(m => {
+      // If a BUY, SELL, or Exit exists, prioritize it for that candle
+      const isImportant = m.text.includes('BUY') || m.text.includes('SELL') || m.text.includes('Exit');
+      if (!timeMap.has(m.time) || isImportant) {
+        timeMap.set(m.time, m);
+      }
+    });
+    
+    const allMarkers = Array.from(timeMap.values()).sort((a, b) => a.time - b.time);
+    
     if (allMarkers.length) seriesRef.current.setMarkers(allMarkers);
     else seriesRef.current.setMarkers([]);
 
@@ -305,19 +388,24 @@ export default function GoldChart() {
       const res = await fetch(`/api/gold/candles?tf=${tf}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const { candles } = await res.json();
+      if (!isMounted.current || !chartObj.current || !seriesRef.current) return;
       if (!candles?.length) throw new Error('No candle data received');
       seriesRef.current.setData(candles);
       drawOverlays(candles);
-      chartObj.current.timeScale().fitContent();
+      if (isInitialOrTfChange.current) {
+        chartObj.current.timeScale().fitContent();
+        isInitialOrTfChange.current = false;
+      }
     } catch (err) {
-      setError(err.message);
+      if (isMounted.current) setError(err.message);
     } finally {
-      setLoading(false);
+      if (isMounted.current) setLoading(false);
     }
   }, [tf, drawOverlays]);
 
   // ── Initialize chart ONCE ─────────────────────────────────────────────────
   useEffect(() => {
+    isMounted.current = true;
     if (!chartRef.current) return;
     const chart = createChart(chartRef.current, {
       layout: {
@@ -351,12 +439,20 @@ export default function GoldChart() {
     chartObj.current  = chart;
     seriesRef.current = candles;
 
-    // Crosshair → OHLC display + tooltip
+    // Crosshair → OHLC direct DOM update + tooltip (zero React re-render churn)
     chart.subscribeCrosshairMove(param => {
-      // OHLC
-      if (param.seriesData) {
+      // OHLC direct DOM update
+      if (param.seriesData && ohlcRef.current) {
         const d = param.seriesData.get(candles);
-        if (d) setOhlc(d);
+        if (d) {
+          const isUp = d.close >= d.open;
+          ohlcRef.current.innerHTML = `
+            <div class="tf-ohlc-item">O: <span>${d.open?.toFixed(2) ?? '—'}</span></div>
+            <div class="tf-ohlc-item">H: <span style="color:var(--green)">${d.high?.toFixed(2) ?? '—'}</span></div>
+            <div class="tf-ohlc-item">L: <span style="color:var(--red)">${d.low?.toFixed(2) ?? '—'}</span></div>
+            <div class="tf-ohlc-item">C: <span style="color:${isUp ? 'var(--green)' : 'var(--red)'}">${d.close?.toFixed(2) ?? '—'}</span></div>
+          `;
+        }
       }
 
       // Tooltip
@@ -380,7 +476,7 @@ export default function GoldChart() {
 
       if (best) {
         // Position tooltip
-        const containerW = chartRef.current.offsetWidth;
+        const containerW = chartRef.current?.offsetWidth || 800;
         let x = param.point.x + 14;
         let y = param.point.y - 70;
         if (x + 248 > containerW) x = param.point.x - 258;
@@ -407,18 +503,35 @@ export default function GoldChart() {
     ro.observe(chartRef.current);
 
     return () => {
+      isMounted.current = false;
       ro.disconnect();
       chart.remove();
+      chartObj.current = null;
+      seriesRef.current = null;
     };
   }, []);
 
   // Fetch on TF change
-  useEffect(() => { fetchAndRender(); }, [fetchAndRender]);
-
-  // Auto-refresh every 30s
   useEffect(() => {
-    const id = setInterval(fetchAndRender, 30000);
-    return () => clearInterval(id);
+    isInitialOrTfChange.current = true;
+    fetchAndRender();
+  }, [fetchAndRender]);
+
+  // Auto-refresh every 30s with background pause
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (!document.hidden) fetchAndRender();
+    }, 30000);
+
+    const onVisible = () => {
+      if (!document.hidden) fetchAndRender();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [fetchAndRender]);
 
   return (
@@ -428,17 +541,7 @@ export default function GoldChart() {
         {TIMEFRAMES.map(t => (
           <button key={t} className={`tf-btn${tf === t ? ' active' : ''}`} onClick={() => setTf(t)}>{t}</button>
         ))}
-        {ohlc && (
-          <div className="tf-ohlc">
-            {[['O', ohlc.open], ['H', ohlc.high], ['L', ohlc.low], ['C', ohlc.close]].map(([l, v]) => (
-              <div key={l} className="tf-ohlc-item">
-                {l}: <span style={{ color: l === 'H' ? 'var(--green)' : l === 'L' ? 'var(--red)' : l === 'C' && ohlc.close < ohlc.open ? 'var(--red)' : 'var(--txt)' }}>
-                  {v?.toFixed(2)}
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
+        <div className="tf-ohlc" ref={ohlcRef} />
       </div>
 
       {/* Chart area */}
@@ -469,6 +572,8 @@ export default function GoldChart() {
         <div className="leg-item"><div className="leg-dot" style={{ background: '#22C55E' }} /><span>BOS ▲ Bullish</span></div>
         <div className="leg-item"><div className="leg-dot" style={{ background: '#EF4444' }} /><span>BOS ▼ Bearish</span></div>
         <div className="leg-item"><div className="leg-dot" style={{ background: '#A78BFA' }} /><span>CHoCH</span></div>
+        <div className="leg-item"><div className="leg-dot" style={{ background: '#F87171', borderRadius: 0 }} /><span>SELL ▼ / BUY ▲</span></div>
+        <div className="leg-item"><div className="leg-dot" style={{ background: '#EAB308', borderRadius: 10 }} /><span>🎯 Target (HH/LL)</span></div>
         <div className="leg-item"><div className="leg-rect" style={{ background: 'rgba(34,197,94,0.15)', border: '1px solid rgba(34,197,94,0.5)' }} /><span>Demand OB</span></div>
         <div className="leg-item"><div className="leg-rect" style={{ background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.5)' }} /><span>Supply OB</span></div>
         <div className="leg-item"><div className="leg-line" style={{ background: '#60A5FA' }} /><span>Pullback 50–61.8%</span></div>
