@@ -1,0 +1,8 @@
+{
+  "name": "stocktool-monorepo",
+  "private": true,
+  "scripts": {
+    "build": "npm run --prefix client build",
+    "dev": "npm run --prefix client dev"
+  }
+}
